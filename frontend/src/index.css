@@ -1,0 +1,17 @@
+@import "tailwindcss";
+
+@theme {
+  --color-cyprus: #004643;
+  --color-cyprus-dark: #003330;
+  --color-sand: #F0EDE5;
+  --color-sand-border: #E2DDD1;
+  --color-sage: #DCEAE5;
+  --color-ink: #0F1F1E;
+  --color-muted: #5A6B69;
+}
+
+body {
+  background-color: var(--color-sand);
+  color: var(--color-ink);
+  font-family: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+}
