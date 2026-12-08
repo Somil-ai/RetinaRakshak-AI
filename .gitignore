@@ -1,4 +1,5 @@
 # Python / Backend
+**/.pytest_cache/
 backend/venv/
 **/__pycache__/
 *.pyc
