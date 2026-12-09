@@ -1,0 +1,4 @@
+Model,Input Size,Params (M),QWK,Accuracy,Ref-Sensitivity,Ref-Specificity,GPU Latency (ms/img)
+ResNet-50,224x224,23.52,0.8965,0.8008,0.8792,0.954,64.91
+DenseNet-121,224x224,6.96,0.9013,0.8158,0.8557,0.9586,63.4
+EfficientNet-B3,300x300,10.7,0.893,0.8049,0.9094,0.9425,65.24
