@@ -29,6 +29,12 @@ const navItems = [
 export default function DashboardLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const { user, logout } = useAuth();
+  const role = user?.role;
+  const visibleNavItems = navItems.filter((item) => {
+    if (item.to === "/admin") return role === "admin";
+    if (item.to === "/screening/new") return role !== "researcher";
+    return true;
+  });
   const navigate = useNavigate();
 
   const handleLogout = () => {
@@ -75,7 +81,7 @@ export default function DashboardLayout() {
         </div>
 
         <nav className="flex-1 px-3 py-5 space-y-1 overflow-y-auto">
-          {navItems.map(({ to, label, icon: Icon }) => (
+          {visibleNavItems.map(({ to, label, icon: Icon }) => (
             <NavLink
               key={to}
               to={to}
@@ -128,13 +134,15 @@ export default function DashboardLayout() {
             </span>
           </div>
 
-          <Link
-            to="/screening/new"
-            className="inline-flex items-center gap-2 px-4 py-2 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition"
-          >
-            <Plus className="w-4 h-4" />
-            New Screening
-          </Link>
+          {role !== "researcher" && (
+            <Link
+              to="/screening/new"
+              className="inline-flex items-center gap-2 px-4 py-2 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition"
+            >
+              <Plus className="w-4 h-4" />
+              New Screening
+            </Link>
+          )}
         </header>
 
         <main className="flex-1 p-4 lg:p-8 max-w-7xl w-full mx-auto">

@@ -12,8 +12,11 @@ import {
 } from "lucide-react";
 import api from "../services/api";
 import MedicalDisclaimer from "../components/MedicalDisclaimer";
+import { useAuth } from "../context/AuthContext";
 
 export default function ScreeningResultsPage() {
+  const { user } = useAuth();
+  const canEditNotes = user?.role === "doctor";
   const { id } = useParams();
   const [data, setData] = useState(null);
   const [notes, setNotes] = useState("");
@@ -261,27 +264,41 @@ export default function ScreeningResultsPage() {
         </div>
       </div>
 
-      {/* Doctor's Clinical Notes */}
+     {/* Doctor's Clinical Notes */}
       <div className="bg-white rounded-2xl border border-sand-border p-6 space-y-3">
-        <h2 className="text-base font-semibold text-ink">Ophthalmologist Notes</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-semibold text-ink">Ophthalmologist Notes</h2>
+          {!canEditNotes && (
+            <span className="text-xs px-2.5 py-1 rounded-full bg-sand text-muted font-medium">
+              Read-only ({user?.role})
+            </span>
+          )}
+        </div>
         <textarea
           rows={3}
           value={notes}
+          readOnly={!canEditNotes}
           onChange={(e) => setNotes(e.target.value)}
-          placeholder="Add clinical observations, follow-up schedule, or referral notes..."
-          className="w-full px-3.5 py-2.5 rounded-xl border border-sand-border bg-sand/30 text-sm"
+          placeholder={
+            canEditNotes
+              ? "Add clinical observations, follow-up schedule, or referral notes..."
+              : "No ophthalmologist notes recorded yet."
+          }
+          className="w-full px-3.5 py-2.5 rounded-xl border border-sand-border bg-sand/30 text-sm read-only:opacity-75 read-only:cursor-not-allowed"
         />
-        <div className="flex items-center gap-3">
-          <button
-            onClick={handleSaveNotes}
-            disabled={saving}
-            className="inline-flex items-center gap-2 px-4 py-2 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition cursor-pointer disabled:opacity-50"
-          >
-            <Save className="w-4 h-4" />
-            {saving ? "Saving..." : "Save Notes"}
-          </button>
-          {savedMsg && <span className="text-xs text-emerald-700 font-medium">{savedMsg}</span>}
-        </div>
+        {canEditNotes && (
+          <div className="flex items-center gap-3">
+            <button
+              onClick={handleSaveNotes}
+              disabled={saving}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition cursor-pointer disabled:opacity-50"
+            >
+              <Save className="w-4 h-4" />
+              {saving ? "Saving..." : "Save Notes"}
+            </button>
+            {savedMsg && <span className="text-xs text-emerald-700 font-medium">{savedMsg}</span>}
+          </div>
+        )}
       </div>
 
       <MedicalDisclaimer />

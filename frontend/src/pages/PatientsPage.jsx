@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
 import { Search, UserPlus, X } from "lucide-react";
 import api from "../services/api";
+import { useAuth } from "../context/AuthContext";
 
 export default function PatientsPage() {
+  const { user } = useAuth();
+  const isResearcher = user?.role === "researcher";
   const [patients, setPatients] = useState([]);
   const [search, setSearch] = useState("");
   const [showModal, setShowModal] = useState(false);
@@ -45,12 +48,14 @@ export default function PatientsPage() {
           <h1 className="text-2xl font-bold text-ink">Patient Management</h1>
           <p className="text-sm text-muted">Register and manage patients for DR screening</p>
         </div>
-        <button
-          onClick={() => setShowModal(true)}
-          className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition cursor-pointer"
-        >
-          <UserPlus className="w-4 h-4" /> Add Patient
-        </button>
+        {!isResearcher && (
+          <button
+            onClick={() => setShowModal(true)}
+            className="inline-flex items-center gap-2 px-4 py-2.5 bg-cyprus hover:bg-cyprus-dark text-white text-sm font-medium rounded-xl transition cursor-pointer"
+          >
+            <UserPlus className="w-4 h-4" /> Add Patient
+          </button>
+        )}
       </div>
 
       {/* Search Bar */}
