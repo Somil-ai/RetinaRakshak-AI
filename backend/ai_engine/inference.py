@@ -8,6 +8,7 @@ from torchvision import transforms
 from ai_engine.classification.model import DRClassifier, DR_CLASSES
 from ai_engine.uncertainty.mc_dropout import estimate_mc_uncertainty
 from ai_engine.explainability.cam import generate_grad_cam, generate_score_cam
+from ai_engine.segmentation.unet import run_lesion_segmentation
 
 WEIGHTS_PATH = os.path.abspath(
     os.path.join("..", "trained_models", "efficientnet_b3_dr.pth")
@@ -63,6 +64,10 @@ def run_dr_classification(image_path: str) -> dict:
     prefix = uuid.uuid4().hex[:10]
     gradcam_path = generate_grad_cam(model, tensor, predicted_grade, img_bgr, prefix)
     scorecam_path = generate_score_cam(model, tensor, predicted_grade, img_bgr, prefix)
+
+    # 3. Pixel-Level Lesion Segmentation (4-Class U-Net trained on IDRiD)
+    lesion_seg = run_lesion_segmentation(img_bgr, prefix)
+    uncertainty["lesion_segmentation"] = lesion_seg
 
     elapsed_ms = round((time.time() - start) * 1000, 1)
 

@@ -22,8 +22,13 @@ export default function ScreeningResultsPage() {
   const [notes, setNotes] = useState("");
   const [saving, setSaving] = useState(false);
   const [savedMsg, setSavedMsg] = useState("");
-  const [viewMode, setViewMode] = useState("compare"); // original, gradcam, scorecam, compare
-  const [visuals, setVisuals] = useState({ original: null, gradcam: null, scorecam: null });
+  const [viewMode, setViewMode] = useState("compare"); // original, gradcam, scorecam, lesions, compare
+  const [visuals, setVisuals] = useState({
+    original: null,
+    gradcam: null,
+    scorecam: null,
+    lesions: null,
+  });
 
   useEffect(() => {
     api.get(`/screenings/${id}`).then((res) => {
@@ -32,7 +37,7 @@ export default function ScreeningResultsPage() {
     });
 
     // Fetch authenticated visualization blobs securely
-    ["original", "gradcam", "scorecam"].forEach((kind) => {
+    ["original", "gradcam", "scorecam", "lesions"].forEach((kind) => {
       api
         .get(`/screenings/${id}/visual/${kind}`, { responseType: "blob" })
         .then((res) => {
@@ -162,13 +167,13 @@ export default function ScreeningResultsPage() {
         </div>
       </div>
 
-      {/* Explainable AI (XAI) Visual Comparison Workspace */}
+      {/* Explainable AI (XAI) & Lesion Segmentation Workspace */}
       <div className="bg-white rounded-2xl border border-sand-border p-6 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Sparkles className="w-5 h-5 text-cyprus" />
             <h2 className="text-base font-semibold text-ink">
-              Explainable AI (Grad-CAM &amp; Score-CAM)
+              Explainable AI &amp; Lesion Segmentation
             </h2>
           </div>
 
@@ -178,6 +183,7 @@ export default function ScreeningResultsPage() {
               { id: "original", label: "Original (CLAHE)" },
               { id: "gradcam", label: "Grad-CAM" },
               { id: "scorecam", label: "Score-CAM" },
+              { id: "lesions", label: "U-Net Lesions" },
             ].map((tab) => (
               <button
                 key={tab.id}
@@ -195,11 +201,12 @@ export default function ScreeningResultsPage() {
         </div>
 
         {viewMode === "compare" ? (
-          <div className="grid md:grid-cols-3 gap-4">
+          <div className="grid md:grid-cols-2 lg:grid-cols-4 gap-4">
             {[
               { key: "original", title: "Preprocessed Fundus (512×512)" },
               { key: "gradcam", title: "Grad-CAM Attention Overlay" },
               { key: "scorecam", title: "Score-CAM Activation Overlay" },
+              { key: "lesions", title: "U-Net Lesion Segmentation (IDRiD)" },
             ].map((item) => (
               <div key={item.key} className="space-y-2">
                 <div className="rounded-xl overflow-hidden bg-black border border-sand-border aspect-square flex items-center justify-center">
@@ -233,8 +240,34 @@ export default function ScreeningResultsPage() {
 
         <p className="text-xs text-muted">
           Note: Attention heatmaps highlight image regions associated with the model&apos;s
-          prediction and do not by themselves prove clinical lesion causation.
+          prediction, while U-Net masks localize pixel-level retinal lesions (IDRiD).
         </p>
+
+        {data.segmentation?.lesions && (
+          <div className="pt-3 border-t border-sand-border grid grid-cols-2 sm:grid-cols-4 gap-3">
+            {[
+              { code: "MA", dot: "bg-red-500" },
+              { code: "HE", dot: "bg-orange-500" },
+              { code: "EX", dot: "bg-yellow-400" },
+              { code: "SE", dot: "bg-cyan-400" },
+            ].map(({ code, dot }) => {
+              const item = data.segmentation.lesions[code];
+              if (!item) return null;
+              return (
+                <div
+                  key={code}
+                  className="flex items-center justify-between px-3 py-2 rounded-xl bg-sand/50 text-xs"
+                >
+                  <span className="flex items-center gap-2 font-medium text-ink">
+                    <span className={`w-2.5 h-2.5 rounded-full ${dot}`} />
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-muted">{item.area_pct}%</span>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* 5-Class Probability Distribution */}
@@ -264,7 +297,7 @@ export default function ScreeningResultsPage() {
         </div>
       </div>
 
-     {/* Doctor's Clinical Notes */}
+      {/* Doctor's Clinical Notes */}
       <div className="bg-white rounded-2xl border border-sand-border p-6 space-y-3">
         <div className="flex items-center justify-between">
           <h2 className="text-base font-semibold text-ink">Ophthalmologist Notes</h2>

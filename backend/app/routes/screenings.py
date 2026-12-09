@@ -126,6 +126,9 @@ def get_screening_results(
     img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
     pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
 
+    unc_data = json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else None
+    seg_data = unc_data.get("lesion_segmentation") if isinstance(unc_data, dict) else None
+
     return {
         "screening_id": screening.id,
         "created_at": screening.created_at,
@@ -154,7 +157,8 @@ def get_screening_results(
             "weights_loaded": pred.weights_loaded,
             "processing_time_ms": pred.processing_time_ms,
         } if pred else None,
-        "uncertainty": json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else None,
+        "uncertainty": unc_data,
+        "segmentation": seg_data,
         "explainability": {
             "has_gradcam": bool(pred and pred.gradcam_path and os.path.exists(pred.gradcam_path)),
             "has_scorecam": bool(pred and pred.scorecam_path and os.path.exists(pred.scorecam_path)),
@@ -229,6 +233,9 @@ def get_screening_visual(
             path = pred.gradcam_path if pred else None
         elif kind == "scorecam":
             path = pred.scorecam_path if pred else None
+        elif kind == "lesions":
+            unc_data = json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else {}
+            path = unc_data.get("lesion_segmentation", {}).get("overlay_path")
         else:
             raise HTTPException(status_code=400, detail="Invalid visual kind.")
 
