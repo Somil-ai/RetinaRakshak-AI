@@ -1,5 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
-import { AuthProvider } from "./context/AuthContext";
+import { BrowserRouter, Routes, Route, Navigate, Outlet } from "react-router-dom";
+import { AuthProvider, useAuth } from "./context/AuthContext";
 import ProtectedRoute from "./components/ProtectedRoute";
 import DashboardLayout from "./layouts/DashboardLayout";
 import LandingPage from "./pages/LandingPage";
@@ -14,6 +14,15 @@ import ReportsPage from "./pages/ReportsPage";
 import AdminPage from "./pages/AdminPage";
 import SettingsPage from "./pages/SettingsPage";
 
+function RoleRoute({ allowedRoles }) {
+  const { user } = useAuth();
+  if (!user) return null;
+  if (!allowedRoles.includes(user.role)) {
+    return <Navigate to="/dashboard" replace />;
+  }
+  return <Outlet />;
+}
+
 export default function App() {
   return (
     <AuthProvider>
@@ -27,12 +36,20 @@ export default function App() {
             <Route element={<DashboardLayout />}>
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/patients" element={<PatientsPage />} />
-              <Route path="/screening/new" element={<NewScreeningPage />} />
               <Route path="/screening/:id/results" element={<ScreeningResultsPage />} />
               <Route path="/screening/history" element={<ScreeningHistoryPage />} />
               <Route path="/reports" element={<ReportsPage />} />
-              <Route path="/admin" element={<AdminPage />} />
               <Route path="/settings" element={<SettingsPage />} />
+
+              {/* Clinical operators only (blocks Researcher from /screening/new) */}
+              <Route element={<RoleRoute allowedRoles={["admin", "doctor", "technician"]} />}>
+                <Route path="/screening/new" element={<NewScreeningPage />} />
+              </Route>
+
+              {/* Admin only (blocks Doctor, Technician, Researcher from /admin) */}
+              <Route element={<RoleRoute allowedRoles={["admin"]} />}>
+                <Route path="/admin" element={<AdminPage />} />
+              </Route>
             </Route>
           </Route>
 

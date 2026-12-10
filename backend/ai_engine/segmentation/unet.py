@@ -10,12 +10,13 @@ UNET_WEIGHTS_PATH = os.path.abspath(
 OUTPUT_DIR = os.path.abspath(os.path.join("uploads", "xai"))
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
-# 4 IDRiD Lesion Classes & BGR Overlay Colors
+# 4 IDRiD Lesion Classes: (code, label, BGR color, calibrated sigmoid threshold)
+# Lower thresholds for sparse/tiny lesions (MA, HE) prevent recall collapse under extreme pixel imbalance.
 LESION_CLASSES = [
-    ("MA", "Microaneurysms", (0, 0, 255)),      # Red
-    ("HE", "Haemorrhages", (0, 165, 255)),      # Orange
-    ("EX", "Hard Exudates", (0, 255, 255)),     # Yellow
-    ("SE", "Soft Exudates", (255, 255, 0)),     # Cyan
+    ("MA", "Microaneurysms", (0, 0, 255), 0.20),   # Red
+    ("HE", "Haemorrhages", (0, 165, 255), 0.30),   # Orange
+    ("EX", "Hard Exudates", (0, 255, 255), 0.50),  # Yellow
+    ("SE", "Soft Exudates", (255, 255, 0), 0.45),  # Cyan
 ]
 
 _unet_cache = None
@@ -76,7 +77,7 @@ def get_unet_model():
     if _unet_cache is None:
         model = LesionUNet(in_channels=3, out_channels=4, base=32)
         if os.path.exists(UNET_WEIGHTS_PATH):
-            state = torch.load(UNET_WEIGHTS_PATH, map_location="cpu")
+            state = torch.load(UNET_WEIGHTS_PATH, map_location="cpu", weights_only=True)
             model.load_state_dict(state)
             _unet_loaded = True
         else:
@@ -86,10 +87,14 @@ def get_unet_model():
     return _unet_cache, _unet_loaded
 
 
-def run_lesion_segmentation(img_bgr: np.ndarray, prefix: str, threshold: float = 0.5) -> dict:
+def run_lesion_segmentation(
+    img_bgr: np.ndarray,
+    prefix: str,
+    custom_thresholds: dict | None = None,
+) -> dict:
     model, loaded = get_unet_model()
 
-    # Resize to 512x512 & apply LAB CLAHE (matches IDRiD training)
+    # Resize to 512x512 & apply LAB CLAHE (matches IDRiD training pipeline)
     resized = cv2.resize(img_bgr, (512, 512), interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
     l_c, a_c, b_c = cv2.split(lab)
@@ -105,19 +110,39 @@ def run_lesion_segmentation(img_bgr: np.ndarray, prefix: str, threshold: float =
     overlay = resized.copy()
     total_pixels = 512 * 512
     lesion_stats = {}
+    ma_kernel = np.ones((3, 3), np.uint8)
 
-    for idx, (code, label, bgr_color) in enumerate(LESION_CLASSES):
-        mask = probs[idx] > threshold
-        area_pct = round(float(mask.sum() / total_pixels) * 100.0, 3)
+    for idx, (code, label, bgr_color, default_thresh) in enumerate(LESION_CLASSES):
+        thresh = (
+            float(custom_thresholds[code])
+            if custom_thresholds and code in custom_thresholds
+            else default_thresh
+        )
+        raw_mask = probs[idx] > thresh
+        pixel_count = int(raw_mask.sum())
+        area_pct = round((pixel_count / total_pixels) * 100.0, 3)
+
         lesion_stats[code] = {
             "label": label,
             "area_pct": area_pct,
-            "detected": bool(area_pct > 0.01),
+            "pixel_count": pixel_count,
+            "threshold": thresh,
+            "detected": bool(pixel_count >= 5),
         }
-        if np.any(mask):
+
+        if pixel_count > 0:
+            # Slightly dilate MA only for human visibility on the overlay (metrics stay strictly raw)
+            vis_mask = (
+                cv2.dilate(raw_mask.astype(np.uint8), ma_kernel, iterations=1).astype(bool)
+                if code == "MA"
+                else raw_mask
+            )
             color_layer = np.zeros_like(overlay)
-            color_layer[mask] = bgr_color
-            overlay[mask] = cv2.addWeighted(overlay[mask], 0.45, color_layer[mask], 0.55, 0)
+            color_layer[vis_mask] = bgr_color
+            alpha = 0.65 if code == "MA" else 0.55
+            overlay[vis_mask] = cv2.addWeighted(
+                overlay[vis_mask], 1.0 - alpha, color_layer[vis_mask], alpha, 0
+            )
 
     out_path = os.path.join(OUTPUT_DIR, f"{prefix}_lesions.png")
     cv2.imwrite(out_path, overlay)

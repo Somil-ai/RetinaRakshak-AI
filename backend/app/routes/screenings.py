@@ -1,9 +1,10 @@
 import json
 import os
+from datetime import datetime, timezone
 from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models.image import RetinalImage
@@ -16,13 +17,42 @@ from ai_engine.inference import run_dr_classification
 
 router = APIRouter(prefix="/api/screenings", tags=["Screenings"])
 
+ICDR_LABELS = {
+    0: "No DR",
+    1: "Mild NPDR",
+    2: "Moderate NPDR",
+    3: "Severe NPDR",
+    4: "Proliferative DR",
+}
+
 
 class ScreeningCreate(BaseModel):
     image_id: int
+    eye_side: Optional[str] = "Unspecified"  # "OD" (Right), "OS" (Left), "Unspecified"
+    capture_device: Optional[str] = "Standard Fundus Camera"
+    diabetes_duration_years: Optional[float] = None
+    hba1c: Optional[float] = None
+    hypertension: Optional[bool] = False
 
 
 class NotesUpdate(BaseModel):
     clinical_notes: str
+
+
+class DoctorReviewUpdate(BaseModel):
+    decision: str  # "Confirmed" or "Overridden"
+    final_grade: int = Field(..., ge=0, le=4)
+    override_reason: Optional[str] = ""
+
+
+def _parse_unc_json(pred: Optional[DRPredictionResult]) -> dict:
+    if not pred or not pred.uncertainty_json:
+        return {}
+    try:
+        data = json.loads(pred.uncertainty_json)
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
 
 
 @router.get("")
@@ -39,6 +69,9 @@ def list_screenings(
         patient = db.query(Patient).filter(Patient.id == rec.patient_id).first()
         img = db.query(RetinalImage).filter(RetinalImage.id == rec.image_id).first()
         pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == rec.id).first()
+        unc_data = _parse_unc_json(pred)
+        clinical_ctx = unc_data.get("clinical_context") or {}
+        doctor_review = unc_data.get("doctor_review") or None
 
         if search:
             q = search.lower()
@@ -57,10 +90,13 @@ def list_screenings(
             "processing_status": rec.processing_status,
             "patient_identifier": patient.patient_identifier if patient else "—",
             "patient_name": patient.full_name if patient else "—",
+            "eye_side": clinical_ctx.get("eye_side", "—"),
             "quality_status": img.quality_status if img else "—",
             "predicted_grade": pred.predicted_grade if pred else None,
             "predicted_label": pred.predicted_label if pred else "—",
             "referable_status": pred.referable_status if pred else "—",
+            "review_status": doctor_review.get("status") if doctor_review else "Pending",
+            "final_grade": doctor_review.get("final_grade") if doctor_review else (pred.predicted_grade if pred else None),
         })
     return results
 
@@ -81,6 +117,15 @@ def create_and_run_screening(
         )
 
     ai_out = run_dr_classification(img.processed_path or img.file_path)
+
+    eye_side = payload.eye_side if payload.eye_side in {"OD", "OS", "Unspecified"} else "Unspecified"
+    ai_out["uncertainty"]["clinical_context"] = {
+        "eye_side": eye_side,
+        "capture_device": (payload.capture_device or "Standard Fundus Camera").strip(),
+        "diabetes_duration_years": payload.diabetes_duration_years,
+        "hba1c": payload.hba1c,
+        "hypertension": bool(payload.hypertension),
+    }
 
     screening = ScreeningRecord(
         patient_id=img.patient_id,
@@ -126,8 +171,10 @@ def get_screening_results(
     img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
     pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
 
-    unc_data = json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else None
-    seg_data = unc_data.get("lesion_segmentation") if isinstance(unc_data, dict) else None
+    unc_data = _parse_unc_json(pred)
+    seg_data = unc_data.get("lesion_segmentation")
+    clinical_ctx = unc_data.get("clinical_context")
+    doctor_review = unc_data.get("doctor_review")
 
     return {
         "screening_id": screening.id,
@@ -135,6 +182,8 @@ def get_screening_results(
         "processing_status": screening.processing_status,
         "model_version": screening.model_version,
         "clinical_notes": screening.clinical_notes or "",
+        "clinical_context": clinical_ctx,
+        "doctor_review": doctor_review,
         "patient": {
             "id": patient.id,
             "patient_identifier": patient.patient_identifier,
@@ -157,7 +206,7 @@ def get_screening_results(
             "weights_loaded": pred.weights_loaded,
             "processing_time_ms": pred.processing_time_ms,
         } if pred else None,
-        "uncertainty": unc_data,
+        "uncertainty": unc_data or None,
         "segmentation": seg_data,
         "explainability": {
             "has_gradcam": bool(pred and pred.gradcam_path and os.path.exists(pred.gradcam_path)),
@@ -170,7 +219,7 @@ def get_screening_results(
 def download_screening_pdf(
     screening_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin", "doctor", "technician")),
+    current_user: User = Depends(require_roles("admin", "doctor", "technician", "researcher")),
 ):
     screening = db.query(ScreeningRecord).filter(ScreeningRecord.id == screening_id).first()
     if not screening:
@@ -180,10 +229,17 @@ def download_screening_pdf(
     img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
     pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
 
+    unc_data = _parse_unc_json(pred)
+    seg_data = unc_data.get("lesion_segmentation") or {}
+    clinical_ctx = unc_data.get("clinical_context") or {}
+    doctor_review = unc_data.get("doctor_review") or None
+
     pdf_data = {
         "screening_id": screening.id,
         "model_version": screening.model_version,
         "clinical_notes": screening.clinical_notes or "",
+        "clinical_context": clinical_ctx,
+        "doctor_review": doctor_review,
         "patient": {
             "patient_identifier": patient.patient_identifier,
             "full_name": patient.full_name,
@@ -197,11 +253,13 @@ def download_screening_pdf(
             "referable_status": pred.referable_status,
             "confidence": pred.confidence,
         } if pred else {},
-        "uncertainty": json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else {},
+        "uncertainty": unc_data,
+        "segmentation": seg_data,
         "visual_paths": {
             "original": img.processed_path or img.file_path if img else None,
             "gradcam": pred.gradcam_path if pred else None,
             "scorecam": pred.scorecam_path if pred else None,
+            "lesions": seg_data.get("overlay_path") if isinstance(seg_data, dict) else None,
         },
     }
 
@@ -234,7 +292,7 @@ def get_screening_visual(
         elif kind == "scorecam":
             path = pred.scorecam_path if pred else None
         elif kind == "lesions":
-            unc_data = json.loads(pred.uncertainty_json) if (pred and pred.uncertainty_json) else {}
+            unc_data = _parse_unc_json(pred)
             path = unc_data.get("lesion_segmentation", {}).get("overlay_path")
         else:
             raise HTTPException(status_code=400, detail="Invalid visual kind.")
@@ -249,7 +307,7 @@ def save_clinical_notes(
     screening_id: int,
     payload: NotesUpdate,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin", "doctor")),
+    current_user: User = Depends(require_roles("doctor")),
 ):
     screening = db.query(ScreeningRecord).filter(ScreeningRecord.id == screening_id).first()
     if not screening:
@@ -257,3 +315,65 @@ def save_clinical_notes(
     screening.clinical_notes = payload.clinical_notes
     db.commit()
     return {"message": "Clinical notes saved."}
+
+
+@router.put("/{screening_id}/review")
+def submit_doctor_review(
+    screening_id: int,
+    payload: DoctorReviewUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("doctor")),
+):
+    screening = db.query(ScreeningRecord).filter(ScreeningRecord.id == screening_id).first()
+    if not screening:
+        raise HTTPException(status_code=404, detail="Screening record not found.")
+
+    pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
+    if not pred:
+        raise HTTPException(status_code=404, detail="Prediction result not found.")
+
+    decision = payload.decision.strip()
+    if decision not in {"Confirmed", "Overridden"}:
+        raise HTTPException(status_code=400, detail="Decision must be 'Confirmed' or 'Overridden'.")
+
+    reason = (payload.override_reason or "").strip()
+    if decision == "Confirmed":
+        final_grade = int(pred.predicted_grade)
+        reason = ""
+    else:
+        final_grade = int(payload.final_grade)
+        if final_grade == int(pred.predicted_grade):
+            raise HTTPException(
+                status_code=400,
+                detail="Override grade must differ from the AI predicted grade, or choose 'Confirm AI Grade'.",
+            )
+        if not reason:
+            raise HTTPException(
+                status_code=400,
+                detail="Please provide a brief clinical justification when overriding the AI grade.",
+            )
+
+    reviewer_name = (
+        getattr(current_user, "full_name", None)
+        or getattr(current_user, "email", None)
+        or f"Doctor #{current_user.id}"
+    )
+
+    review_record = {
+        "status": decision,
+        "ai_grade": int(pred.predicted_grade),
+        "ai_label": pred.predicted_label,
+        "final_grade": final_grade,
+        "final_label": ICDR_LABELS[final_grade],
+        "final_referable_status": "Referable" if final_grade >= 2 else "Non-Referable",
+        "override_reason": reason,
+        "reviewed_by": reviewer_name,
+        "reviewed_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    unc_data = _parse_unc_json(pred)
+    unc_data["doctor_review"] = review_record
+    pred.uncertainty_json = json.dumps(unc_data)
+    db.commit()
+
+    return {"message": "Ophthalmologist review recorded.", "doctor_review": review_record}

@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { FileText, FileDown, ExternalLink, Search, Loader2 } from "lucide-react";
+import { FileText, FileDown, ExternalLink, Search, Loader2, RefreshCw } from "lucide-react";
 import api from "../services/api";
 
 export default function ReportsPage() {
@@ -39,6 +39,7 @@ export default function ReportsPage() {
     }
     try {
       const res = await api.get(`/screenings/${screeningId}/report/pdf`, {
+        params: { _t: Date.now() },
         responseType: "blob",
       });
       const blob = new Blob([res.data], { type: "application/pdf" });
@@ -70,6 +71,12 @@ export default function ReportsPage() {
 
         {pdfUrl && (
           <div className="flex items-center gap-2.5">
+            <button
+              onClick={() => loadPdfPreview(selectedId)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-sand-border text-ink text-sm font-medium hover:bg-sand/50 transition cursor-pointer"
+            >
+              <RefreshCw className="w-4 h-4" /> Refresh
+            </button>
             <a
               href={pdfUrl}
               target="_blank"

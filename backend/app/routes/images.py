@@ -113,7 +113,7 @@ async def upload_retinal_image(
 def get_image_file(
     image_id: int,
     db: Session = Depends(get_db),
-    current_user: User = Depends(require_roles("admin", "doctor", "technician")),
+    current_user: User = Depends(require_roles("admin", "doctor", "technician", "researcher")),
 ):
     record = db.query(RetinalImage).filter(RetinalImage.id == image_id).first()
     if not record or not os.path.exists(record.file_path):
