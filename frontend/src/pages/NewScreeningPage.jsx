@@ -17,6 +17,11 @@ const CAPTURE_DEVICES = [
   "Portable / Handheld Fundus Camera",
   "Smartphone Fundus Adapter",
 ];
+const SAMPLE_SCANS = [
+  { label: "Sample: No DR (Grade 0)", file: "/samples/sample_no_dr.jpg", name: "sample_no_dr.jpg" },
+  { label: "Sample: Moderate NPDR", file: "/samples/sample_moderate_npdr.jpg", name: "sample_moderate_npdr.jpg" },
+  { label: "Sample: Severe NPDR", file: "/samples/sample_severe_npdr.jpg", name: "sample_severe_npdr.jpg" },
+];
 
 export default function NewScreeningPage() {
   const [patients, setPatients] = useState([]);
@@ -53,6 +58,20 @@ export default function NewScreeningPage() {
     setPreviewUrl(null);
     setResult(null);
     setError("");
+  };
+  const loadSampleImage = async (sample) => {
+    setError("");
+    try {
+      const res = await fetch(sample.file);
+      if (!res.ok) throw new Error("Sample image not found in public/samples/");
+      const blob = await res.blob();
+      const sampleFile = new File([blob], sample.name, { type: blob.type || "image/jpeg" });
+      setFile(sampleFile);
+      setPreviewUrl(URL.createObjectURL(sampleFile));
+      setResult(null);
+    } catch (err) {
+      setError(err.message || "Unable to load sample image.");
+    }
   };
 
   const handleUploadAndCheck = async () => {
@@ -231,6 +250,18 @@ export default function NewScreeningPage() {
             <label className="block text-sm font-semibold text-ink mb-2">
               Step 3: Upload Retinal Fundus Image (JPG, JPEG, PNG)
             </label>
+            <div className="flex flex-wrap gap-1.5 mb-2.5">
+              {SAMPLE_SCANS.map((s) => (
+                <button
+                  key={s.name}
+                  type="button"
+                  onClick={() => loadSampleImage(s)}
+                  className="px-2.5 py-1 rounded-lg bg-sand/70 hover:bg-cyprus hover:text-white text-cyprus text-[11px] font-medium transition cursor-pointer"
+                >
+                  {s.label}
+                </button>
+              ))}
+            </div>
 
             {!previewUrl ? (
               <label className="flex flex-col items-center justify-center border-2 border-dashed border-sand-border hover:border-cyprus rounded-2xl p-8 bg-sand/30 cursor-pointer transition">

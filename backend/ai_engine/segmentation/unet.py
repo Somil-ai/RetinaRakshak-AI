@@ -4,23 +4,31 @@ import numpy as np
 import torch
 import torch.nn as nn
 
+try:
+    import onnxruntime as ort
+except ImportError:
+    ort = None
+
 UNET_WEIGHTS_PATH = os.path.abspath(
     os.path.join("..", "trained_models", "unet_idrid_lesions.pth")
+)
+UNET_ONNX_PATH = os.path.abspath(
+    os.path.join("..", "trained_models", "unet_idrid_lesions.onnx")
 )
 OUTPUT_DIR = os.path.abspath(os.path.join("uploads", "xai"))
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 # 4 IDRiD Lesion Classes: (code, label, BGR color, calibrated sigmoid threshold)
-# Lower thresholds for sparse/tiny lesions (MA, HE) prevent recall collapse under extreme pixel imbalance.
 LESION_CLASSES = [
     ("MA", "Microaneurysms", (0, 0, 255), 0.20),   # Red
     ("HE", "Haemorrhages", (0, 165, 255), 0.30),   # Orange
     ("EX", "Hard Exudates", (0, 255, 255), 0.50),  # Yellow
-    ("SE", "Soft Exudates", (255, 255, 0), 0.45),  # Cyan
+    ("SE", "Soft Exudates", (255, 255, 0), 0.50),  # Cyan (calibrated to 0.50 per IDRiD eval)
 ]
 
 _unet_cache = None
 _unet_loaded = False
+_ort_session = None
 
 
 class DoubleConv(nn.Module):
@@ -72,6 +80,17 @@ class LesionUNet(nn.Module):
         return self.head(d1)
 
 
+def get_ort_session():
+    global _ort_session
+    if _ort_session is None and ort is not None and os.path.exists(UNET_ONNX_PATH):
+        opts = ort.SessionOptions()
+        opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+        _ort_session = ort.InferenceSession(
+            UNET_ONNX_PATH, sess_options=opts, providers=["CPUExecutionProvider"]
+        )
+    return _ort_session
+
+
 def get_unet_model():
     global _unet_cache, _unet_loaded
     if _unet_cache is None:
@@ -92,8 +111,6 @@ def run_lesion_segmentation(
     prefix: str,
     custom_thresholds: dict | None = None,
 ) -> dict:
-    model, loaded = get_unet_model()
-
     # Resize to 512x512 & apply LAB CLAHE (matches IDRiD training pipeline)
     resized = cv2.resize(img_bgr, (512, 512), interpolation=cv2.INTER_AREA)
     lab = cv2.cvtColor(resized, cv2.COLOR_BGR2LAB)
@@ -101,11 +118,19 @@ def run_lesion_segmentation(
     clahe = cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8))
     enhanced = cv2.merge((clahe.apply(l_c), a_c, b_c))
     rgb = cv2.cvtColor(enhanced, cv2.COLOR_LAB2RGB).astype(np.float32) / 255.0
+    chw = rgb.transpose(2, 0, 1)[np.newaxis, ...]  # (1, 3, 512, 512)
 
-    tensor = torch.from_numpy(rgb.transpose(2, 0, 1)).unsqueeze(0)
-
-    with torch.no_grad():
-        probs = torch.sigmoid(model(tensor))[0].cpu().numpy()  # (4, 512, 512)
+    session = get_ort_session()
+    if session is not None:
+        logits = session.run(["logits"], {"input": chw})[0][0]
+        probs = 1.0 / (1.0 + np.exp(-np.clip(logits, -30.0, 30.0)))
+        loaded = True
+        engine = "onnxruntime"
+    else:
+        model, loaded = get_unet_model()
+        with torch.no_grad():
+            probs = torch.sigmoid(model(torch.from_numpy(chw)))[0].cpu().numpy()
+        engine = "pytorch"
 
     overlay = resized.copy()
     total_pixels = 512 * 512
@@ -131,7 +156,6 @@ def run_lesion_segmentation(
         }
 
         if pixel_count > 0:
-            # Slightly dilate MA only for human visibility on the overlay (metrics stay strictly raw)
             vis_mask = (
                 cv2.dilate(raw_mask.astype(np.uint8), ma_kernel, iterations=1).astype(bool)
                 if code == "MA"
@@ -149,6 +173,7 @@ def run_lesion_segmentation(
 
     return {
         "weights_loaded": loaded,
+        "engine": engine,
         "overlay_path": out_path,
         "lesions": lesion_stats,
     }

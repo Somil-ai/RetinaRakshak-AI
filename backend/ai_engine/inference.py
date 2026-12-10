@@ -3,7 +3,6 @@ import time
 import uuid
 import cv2
 import torch
-import torch.nn.functional as F
 from torchvision import transforms
 from ai_engine.classification.model import DRClassifier, DR_CLASSES
 from ai_engine.uncertainty.mc_dropout import estimate_mc_uncertainty
@@ -31,7 +30,7 @@ def get_model():
     if _model_cache is None:
         model = DRClassifier(num_classes=5)
         if os.path.exists(WEIGHTS_PATH):
-            state = torch.load(WEIGHTS_PATH, map_location="cpu")
+            state = torch.load(WEIGHTS_PATH, map_location="cpu", weights_only=True)
             model.load_state_dict(state)
             _weights_loaded = True
         else:
@@ -39,6 +38,17 @@ def get_model():
         model.eval()
         _model_cache = model
     return _model_cache, _weights_loaded
+
+
+def generate_lazy_scorecam(image_path: str, predicted_grade: int, prefix: str) -> str:
+    """Computes Score-CAM on demand and saves it to disk for caching."""
+    model, _ = get_model()
+    img_bgr = cv2.imread(image_path)
+    if img_bgr is None:
+        raise ValueError("Unable to read image for Score-CAM generation.")
+    img_rgb = cv2.cvtColor(img_bgr, cv2.COLOR_BGR2RGB)
+    tensor = _transform(img_rgb).unsqueeze(0)
+    return generate_score_cam(model, tensor, int(predicted_grade), img_bgr, prefix)
 
 
 def run_dr_classification(image_path: str) -> dict:
@@ -60,12 +70,11 @@ def run_dr_classification(image_path: str) -> dict:
     confidence = round(probs[predicted_grade], 4)
     referable_status = "Referable" if predicted_grade >= 2 else "Non-Referable"
 
-    # 2. Explainable AI: Grad-CAM & Score-CAM overlays
+    # 2. Fast Explainable AI: Grad-CAM immediately; Score-CAM deferred (lazy on-demand)
     prefix = uuid.uuid4().hex[:10]
     gradcam_path = generate_grad_cam(model, tensor, predicted_grade, img_bgr, prefix)
-    scorecam_path = generate_score_cam(model, tensor, predicted_grade, img_bgr, prefix)
 
-    # 3. Pixel-Level Lesion Segmentation (4-Class U-Net trained on IDRiD)
+    # 3. Pixel-Level Lesion Segmentation (4-Class U-Net via ONNX Runtime / PyTorch fallback)
     lesion_seg = run_lesion_segmentation(img_bgr, prefix)
     uncertainty["lesion_segmentation"] = lesion_seg
 
@@ -86,6 +95,6 @@ def run_dr_classification(image_path: str) -> dict:
         "uncertainty": uncertainty,
         "explainability": {
             "gradcam_path": gradcam_path,
-            "scorecam_path": scorecam_path,
+            "scorecam_path": None,  # Generated lazily on first view or PDF export
         },
     }

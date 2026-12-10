@@ -1,0 +1,26 @@
+services:
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    container_name: retinarakshak-backend
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./trained_models:/app/trained_models:ro
+      - ./backend/uploads:/app/backend/uploads
+      - ./backend/storage:/app/backend/storage
+      - ./backend/generated_reports:/app/backend/generated_reports
+      - ./backend/retinarakshak.db:/app/backend/retinarakshak.db
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+    container_name: retinarakshak-frontend
+    ports:
+      - "5173:80"
+    depends_on:
+      - backend
+    restart: unless-stopped

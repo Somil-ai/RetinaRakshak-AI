@@ -13,7 +13,7 @@ from app.models.screening import ScreeningRecord, DRPredictionResult
 from app.models.user import User
 from app.security.auth import require_roles
 from app.services.pdf_report import generate_screening_pdf
-from ai_engine.inference import run_dr_classification
+from ai_engine.inference import run_dr_classification, generate_lazy_scorecam
 
 router = APIRouter(prefix="/api/screenings", tags=["Screenings"])
 
@@ -53,6 +53,30 @@ def _parse_unc_json(pred: Optional[DRPredictionResult]) -> dict:
         return data if isinstance(data, dict) else {}
     except Exception:
         return {}
+
+
+def _ensure_scorecam(
+    screening: ScreeningRecord,
+    img: Optional[RetinalImage],
+    pred: Optional[DRPredictionResult],
+    db: Session,
+) -> Optional[str]:
+    """Returns cached Score-CAM path or generates and persists it on demand."""
+    if not pred:
+        return None
+    if pred.scorecam_path and os.path.exists(pred.scorecam_path):
+        return pred.scorecam_path
+    if not img:
+        return None
+
+    img_path = img.processed_path or img.file_path
+    if not img_path or not os.path.exists(img_path):
+        return None
+
+    path = generate_lazy_scorecam(img_path, pred.predicted_grade, f"sc_{screening.id}")
+    pred.scorecam_path = path
+    db.commit()
+    return path
 
 
 @router.get("")
@@ -210,7 +234,7 @@ def get_screening_results(
         "segmentation": seg_data,
         "explainability": {
             "has_gradcam": bool(pred and pred.gradcam_path and os.path.exists(pred.gradcam_path)),
-            "has_scorecam": bool(pred and pred.scorecam_path and os.path.exists(pred.scorecam_path)),
+            "has_scorecam": bool(pred),
         },
     }
 
@@ -229,6 +253,7 @@ def download_screening_pdf(
     img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
     pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
 
+    scorecam_path = _ensure_scorecam(screening, img, pred, db)
     unc_data = _parse_unc_json(pred)
     seg_data = unc_data.get("lesion_segmentation") or {}
     clinical_ctx = unc_data.get("clinical_context") or {}
@@ -258,7 +283,7 @@ def download_screening_pdf(
         "visual_paths": {
             "original": img.processed_path or img.file_path if img else None,
             "gradcam": pred.gradcam_path if pred else None,
-            "scorecam": pred.scorecam_path if pred else None,
+            "scorecam": scorecam_path,
             "lesions": seg_data.get("overlay_path") if isinstance(seg_data, dict) else None,
         },
     }
@@ -282,15 +307,16 @@ def get_screening_visual(
     if not screening:
         raise HTTPException(status_code=404, detail="Screening not found.")
 
+    img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
+
     if kind == "original":
-        img = db.query(RetinalImage).filter(RetinalImage.id == screening.image_id).first()
         path = img.processed_path or img.file_path if img else None
     else:
         pred = db.query(DRPredictionResult).filter(DRPredictionResult.screening_id == screening.id).first()
         if kind == "gradcam":
             path = pred.gradcam_path if pred else None
         elif kind == "scorecam":
-            path = pred.scorecam_path if pred else None
+            path = _ensure_scorecam(screening, img, pred, db)
         elif kind == "lesions":
             unc_data = _parse_unc_json(pred)
             path = unc_data.get("lesion_segmentation", {}).get("overlay_path")
