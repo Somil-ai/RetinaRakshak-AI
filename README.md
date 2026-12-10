@@ -58,6 +58,25 @@
 | ResNet-50 (Baseline) | 0.8510 | 0.6985 | 0.9612 | Benchmarked | 
 | DenseNet-121 (Baseline) | 0.8674 | 0.7190 | 0.9689 | Benchmarked | 
 
+### Zero-Shot Cross-Dataset External Validation (`APTOS 2019` → `IDRiD Disease Grading`)
+
+| External Dataset Split | Samples | QWK | Accuracy | Macro-F1 | Referable Sens. | Referable Spec. | Referable AUC |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **IDRiD Official Test** | 103 | **0.5536** | 38.83% | 0.3643 | **71.88%** | 84.62% | **0.8429** |
+| **IDRiD Full Cohort (Zero-Shot)** | 516 | **0.5726** | 39.92% | 0.3613 | **61.30%** | 90.67% | **0.8386** |
+
+![Zero-Shot IDRiD Confusion Matrix and Referable ROC](documentation/external_validation_idrid.png)
+
+### 4-Class IDRiD U-Net Lesion Segmentation (27 Official Test Images)
+
+| Lesion Class | Calibrated Thresh | Dice (Calib.) | IoU (Calib.) | Precision | Recall | Pixel AUPRC | Dice @ 0.50 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Microaneurysms (`MA`)** | `0.20` | **0.0000** | 0.0000 | 0.0000 | 0.0000 | **0.0017** | 0.0000 |
+| **Haemorrhages (`HE`)** | `0.30` | **0.2605** | 0.1497 | 0.2134 | 0.3341 | **0.1904** | 0.2210 |
+| **Hard Exudates (`EX`)** | `0.50` | **0.5940** | 0.4225 | 0.5202 | 0.6922 | **0.5182** | 0.5940 |
+| **Soft Exudates (`SE`)** | `0.45` | **0.1848** | 0.1018 | 0.1114 | 0.5413 | **0.2879** | 0.1966 |
+| **Macro Mean (4 Classes)** | — | **0.2598** | 0.1685 | — | — | **0.2495** | 0.2529 |
+
 ## System Architecture
 
 ```
